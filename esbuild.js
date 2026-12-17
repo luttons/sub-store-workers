@@ -237,8 +237,39 @@ const peggyPrecompilePlugin = {
                         format: 'commonjs',
                     });
 
-                    // 构建替代模块
-                    const contents = `
+                    // 保留原模块的 imports、辅助函数与具名导出，仅把运行时文法
+                    // 编译替换为预编译解析器。整模块替换会丢掉上游新增的具名
+                    // 导出（如 peggy/loon 的 setLoonInterfaceOption，parsers/
+                    // index.js 会导入它），也会丢掉 getParser 注入文法动作的
+                    // options 辅助函数。
+                    const generateCall = 'peggy.generate(grammars)';
+                    let contents = source.replace(grammarMatch[0], '');
+                    contents = contents.replace(
+                        /import\s+peggy\s+from\s+(['"])peggy\1;?\n?/,
+                        '',
+                    );
+                    if (
+                        contents.includes(generateCall) &&
+                        !/\bgrammars\b/.test(
+                            contents.replace(generateCall, ''),
+                        )
+                    ) {
+                        contents = contents.replace(generateCall, () =>
+                            [
+                                '(function () {',
+                                '            var module = { exports: {} };',
+                                '            var exports = module.exports;',
+                                parserSource,
+                                '            return module.exports;',
+                                '        })()',
+                            ].join('\n'),
+                        );
+                    } else {
+                        // 无法识别的模块形态：回退到整模块替换（旧行为）
+                        console.warn(
+                            `[peggy-precompile] Unexpected module shape in ${path.basename(args.path)}, falling back to whole-module replacement`,
+                        );
+                        contents = `
 let parser;
 export default function getParser() {
     if (!parser) {
@@ -252,6 +283,7 @@ export default function getParser() {
     return parser;
 }
 `;
+                    }
                     console.log(
                         `[peggy-precompile] Pre-compiled: ${path.basename(args.path)}`,
                     );
